@@ -1,0 +1,123 @@
+'use client';
+
+import { useGSAP } from "@gsap/react";
+import { AdaptiveDpr, Preload, ScrollControls, useProgress } from "@react-three/drei";
+import { Canvas } from "@react-three/fiber";
+import gsap from "gsap";
+import { Suspense, useEffect, useRef, useState } from "react";
+import { isMobile } from "react-device-detect";
+import * as THREE from "three";
+
+import { scrollProgressRef, useThemeStore } from "@stores";
+
+import Preloader from "./Preloader";
+import ProgressLoader from "./ProgressLoader";
+import { ScrollHint } from "./ScrollHint";
+import ThemeSwitcher from "./ThemeSwitcher";
+// import {Perf} from "r3f-perf"
+
+const CanvasLoader = (props: { children: React.ReactNode }) => {
+  const ref= useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const backgroundColor = useThemeStore((state) => state.theme.color);
+  const { progress } = useProgress();
+  const baseColor = useRef(new THREE.Color(backgroundColor));
+  const darkColor = useRef(new THREE.Color('#0a0a0f'));
+  const blendedColor = useRef(new THREE.Color());
+  const [canvasStyle, setCanvasStyle] = useState<React.CSSProperties>({
+    position: "absolute",
+    top: 0,
+    bottom: 0,
+    left: 0,
+    right: 0,
+    opacity: 0,
+    overflow: "hidden",
+  });
+
+  useEffect(() => {
+    if (!isMobile) {
+      const borderStyle = {
+        inset: '0.75rem',
+        width: 'calc(100% - 1.5rem)',
+        height: 'calc(100% - 1.5rem)',
+        borderRadius: '4px',
+      };
+      setCanvasStyle({ ...canvasStyle, ...borderStyle})
+    }
+  }, [isMobile]);
+
+  useGSAP(() => {
+    if (progress === 100) {
+      gsap.to('.base-canvas', { opacity: 1, duration: 3, delay: 1 });
+    }
+  }, [progress]);
+
+  useGSAP(() => {
+    gsap.to(ref.current, {
+      backgroundColor: backgroundColor,
+      duration: 1,
+    });
+    gsap.to(canvasRef.current, {
+      backgroundColor: backgroundColor,
+      duration: 1,
+      ...noiseOverlayStyle,
+    });
+    baseColor.current.set(backgroundColor);
+  }, [backgroundColor]);
+
+  // Blend background from theme color → dark as user scrolls (RAF — no React re-renders)
+  useEffect(() => {
+    let rafId: number;
+    let lastHex = '';
+    const tick = () => {
+      const t = Math.min(scrollProgressRef.current * 1.5, 1);
+      blendedColor.current.copy(baseColor.current).lerp(darkColor.current, t);
+      const hex = '#' + blendedColor.current.getHexString();
+      if (hex !== lastHex) {
+        lastHex = hex;
+        if (ref.current) ref.current.style.backgroundColor = hex;
+        if (canvasRef.current) canvasRef.current.style.backgroundColor = hex;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, []);
+
+  const noiseOverlayStyle = {
+    backgroundBlendMode: "soft-light",
+    backgroundImage: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 600 600'%3E%3Cfilter id='a'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.65' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23a)'/%3E%3C/svg%3E\")",
+    backgroundRepeat: "repeat",
+    backgroundSize: "100px",
+  };
+
+  return (
+    <div className="h-[100dvh] wrapper relative">
+      <div className="h-[100dvh] relative" ref={ref}>
+        <Canvas className="base-canvas"
+          style={canvasStyle}
+          ref={canvasRef}
+          dpr={[1, 1.5]}
+          gl={{ antialias: false, powerPreference: 'high-performance' }}>
+          {/* <Perf/> */}
+          <Suspense fallback={null}>
+            <ambientLight intensity={0.5} />
+
+            <ScrollControls pages={4} damping={0.4} maxSpeed={1} distance={1} style={{ zIndex: 1 }}>
+              {props.children}
+              <Preloader />
+            </ScrollControls>
+
+            <Preload all />
+          </Suspense>
+          <AdaptiveDpr pixelated/>
+        </Canvas>
+        <ProgressLoader progress={progress} />
+      </div>
+      <ThemeSwitcher />
+      <ScrollHint />
+    </div>
+  );
+};
+
+export default CanvasLoader;
